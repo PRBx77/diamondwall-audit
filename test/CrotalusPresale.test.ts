@@ -594,4 +594,50 @@ describe("DiamondWallPresale - Escenarios Reales", function () {
     await expect(presale.connect(buyer1).unpause())
       .to.be.revertedWithCustomError(presale, "OwnableUnauthorizedAccount");
   });
+
+  // Tests para setLiquidityManager y auto-transfer en stopPresale
+  describe("LiquidityManager auto-transfer", function () {
+    it("setLiquidityManager actualiza correctamente", async function () {
+      const { presale, buyer1 } = await loadFixture(deployPresaleFull);
+      await presale.setLiquidityManager(buyer1.address);
+      expect(await presale.liquidityManager()).to.equal(buyer1.address);
+    });
+    it("setLiquidityManager con address(0) falla", async function () {
+      const { presale } = await loadFixture(deployPresaleFull);
+      await expect(presale.setLiquidityManager(ethers.ZeroAddress))
+        .to.be.revertedWithCustomError(presale, "InvalidAddress");
+    });
+    it("setLiquidityManager no-owner falla", async function () {
+      const { presale, buyer1 } = await loadFixture(deployPresaleFull);
+      await expect(presale.connect(buyer1).setLiquidityManager(buyer1.address))
+        .to.be.revertedWithCustomError(presale, "OwnableUnauthorizedAccount");
+    });
+    it("stopPresale transfiere remanente automáticamente al LiquidityManager", async function () {
+      const { presale, buyer1, token } = await loadFixture(deployPresaleFull);
+      const presaleAddr = await presale.getAddress();
+      const lmAddress = buyer1.address;
+      await presale.setLiquidityManager(lmAddress);
+      const balBefore = await token.balanceOf(presaleAddr);
+      await presale.stopPresale();
+      const lmBalance = await token.balanceOf(lmAddress);
+      expect(lmBalance).to.equal(balBefore);
+      expect(await token.balanceOf(presaleAddr)).to.equal(0);
+    });
+    it("stopPresale sin liquidityManager configurado no transfiere", async function () {
+      const { presale, token } = await loadFixture(deployPresaleFull);
+      const presaleAddr = await presale.getAddress();
+      const balBefore = await token.balanceOf(presaleAddr);
+      await presale.stopPresale();
+      expect(await token.balanceOf(presaleAddr)).to.equal(balBefore);
+    });
+    it("stopPresale con balance 0 no falla aunque LM esté configurado", async function () {
+      const { presale, buyer1, token } = await loadFixture(deployPresaleFull);
+      const presaleAddr = await presale.getAddress();
+      await presale.setLiquidityManager(buyer1.address);
+      await presale.stopPresale();
+      await presale.startPresale();
+      await presale.stopPresale();
+      expect(await token.balanceOf(presaleAddr)).to.equal(0);
+    });
+  });
 });

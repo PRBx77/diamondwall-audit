@@ -15,6 +15,7 @@ contract DiamondWallPresale is Ownable, ReentrancyGuard, Pausable {
 
     IERC20 public immutable diamondCoin;
     IDiamondWallTreasury public treasury;
+    address public liquidityManager;
 
     // Presale config
     uint256 public tokenPriceInBNB; // tokens por 1 BNB (620000 = 620k DWALL/BNB)
@@ -43,6 +44,8 @@ contract DiamondWallPresale is Ownable, ReentrancyGuard, Pausable {
     event PriceUpdated(uint256 oldPrice, uint256 newPrice);
     event LimitsUpdated(uint256 minPurchase, uint256 maxPurchase);
     event TreasuryUpdated(address indexed treasury);
+    event LiquidityManagerUpdated(address indexed liquidityManager);
+    event UnsoldTokensAutoTransferred(address indexed liquidityManager, uint256 amount);
     event WhitelistUpdated(address indexed account, bool status);
     event WhitelistToggled(bool enabled);
     event TokensWithdrawn(address indexed to, uint256 amount);
@@ -121,6 +124,14 @@ contract DiamondWallPresale is Ownable, ReentrancyGuard, Pausable {
         if (!presaleActive) revert PresaleNotActive();
         presaleActive = false;
         emit PresaleStopped(block.timestamp);
+        if (liquidityManager != address(0)) {
+            uint256 remaining = diamondCoin.balanceOf(address(this));
+            if (remaining > 0) {
+                bool sent = diamondCoin.transfer(liquidityManager, remaining);
+                if (!sent) revert TransferFailed();
+                emit UnsoldTokensAutoTransferred(liquidityManager, remaining);
+            }
+        }
     }
 
     function updatePrice(uint256 _newPriceInBNB) external onlyOwner {
@@ -142,6 +153,11 @@ contract DiamondWallPresale is Ownable, ReentrancyGuard, Pausable {
         if (_treasury == address(0)) revert InvalidAddress();
         treasury = IDiamondWallTreasury(_treasury);
         emit TreasuryUpdated(_treasury);
+    }
+    function setLiquidityManager(address _lm) external onlyOwner {
+        if (_lm == address(0)) revert InvalidAddress();
+        liquidityManager = _lm;
+        emit LiquidityManagerUpdated(_lm);
     }
 
     // Whitelist
