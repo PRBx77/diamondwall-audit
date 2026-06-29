@@ -7,21 +7,35 @@ import "@openzeppelin/contracts/utils/Pausable.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "../../interfaces/IDiamondWallTreasury.sol";
 
+interface IPostPresaleDistributor {
+    function initialize() external;
+}
+
 /**
- * @title DiamondWallPresale V2
- * @notice Preventa de DWALL con entrega instantánea e integración Treasury V2
+ * @title DiamondWallPresale V2 (Updated)
+ * @notice Preventa de DWALL con entrega instantánea, integración Treasury V2
+ *         y distribución 70/30 al cerrar la presale:
+ *           - 70% del unsold → LiquidityManager (pools DEX)
+ *           - 30% del unsold → PostPresaleDistributor (20% CEX + 10% drip)
+ *         Si el distributor no está configurado, el comportamiento original se mantiene
+ *         (100% al LiquidityManager) para retrocompatibilidad.
  */
 contract DiamondWallPresale is Ownable, ReentrancyGuard, Pausable {
 
     IERC20 public immutable diamondCoin;
     IDiamondWallTreasury public treasury;
     address public liquidityManager;
+    address public postPresaleDistributor;
 
     // Presale config
     uint256 public tokenPriceInBNB; // tokens por 1 BNB (620000 = 620k DWALL/BNB)
     uint256 public minPurchase;
     uint256 public maxPurchase;
     bool public presaleActive;
+
+    // Distribución al cerrar presale (en porcentajes, base 100)
+    uint256 public constant LIQUIDITY_SHARE = 70;
+    uint256 public constant DISTRIBUTOR_SHARE = 30;
 
     // Stats
     uint256 public totalBNBRaised;
@@ -45,7 +59,9 @@ contract DiamondWallPresale is Ownable, ReentrancyGuard, Pausable {
     event LimitsUpdated(uint256 minPurchase, uint256 maxPurchase);
     event TreasuryUpdated(address indexed treasury);
     event LiquidityManagerUpdated(address indexed liquidityManager);
+    event PostPresaleDistributorUpdated(address indexed distributor);
     event UnsoldTokensAutoTransferred(address indexed liquidityManager, uint256 amount);
+    event UnsoldTokensDistributed(uint256 toLiquidity, uint256 toDistributor);
     event WhitelistUpdated(address indexed account, bool status);
     event WhitelistToggled(bool enabled);
     event TokensWithdrawn(address indexed to, uint256 amount);
@@ -62,6 +78,7 @@ contract DiamondWallPresale is Ownable, ReentrancyGuard, Pausable {
     error NotWhitelisted();
     error TransferFailed();
     error TreasuryNotSet();
+    error DistributorInitFailed();
 
     constructor(
         address _token,
@@ -120,17 +137,47 @@ contract DiamondWallPresale is Ownable, ReentrancyGuard, Pausable {
         emit PresaleStarted(block.timestamp);
     }
 
+    /**
+     * @notice Cierra la presale y distribuye los tokens no vendidos.
+     *         - Si hay distributor configurado: 70% a LM + 30% a distributor.
+     *         - Si no hay distributor: 100% al LM (comportamiento legacy).
+     *         - Si no hay LM: no transfiere (igual que antes).
+     */
     function stopPresale() external onlyOwner {
         if (!presaleActive) revert PresaleNotActive();
         presaleActive = false;
         emit PresaleStopped(block.timestamp);
-        if (liquidityManager != address(0)) {
-            uint256 remaining = diamondCoin.balanceOf(address(this));
-            if (remaining > 0) {
-                bool sent = diamondCoin.transfer(liquidityManager, remaining);
-                if (!sent) revert TransferFailed();
-                emit UnsoldTokensAutoTransferred(liquidityManager, remaining);
+
+        if (liquidityManager == address(0)) return;
+
+        uint256 remaining = diamondCoin.balanceOf(address(this));
+        if (remaining == 0) return;
+
+        if (postPresaleDistributor == address(0)) {
+            // Legacy: todo al LM
+            bool sent = diamondCoin.transfer(liquidityManager, remaining);
+            if (!sent) revert TransferFailed();
+            emit UnsoldTokensAutoTransferred(liquidityManager, remaining);
+        } else {
+            // Nuevo: split 70/30
+            uint256 toLiquidity = (remaining * LIQUIDITY_SHARE) / 100;
+            uint256 toDistributor = remaining - toLiquidity;
+
+            bool sentLM = diamondCoin.transfer(liquidityManager, toLiquidity);
+            if (!sentLM) revert TransferFailed();
+
+            bool sentDist = diamondCoin.transfer(postPresaleDistributor, toDistributor);
+            if (!sentDist) revert TransferFailed();
+
+            // Inicializar el distributor
+            try IPostPresaleDistributor(postPresaleDistributor).initialize() {
+                // ok
+            } catch {
+                revert DistributorInitFailed();
             }
+
+            emit UnsoldTokensAutoTransferred(liquidityManager, toLiquidity);
+            emit UnsoldTokensDistributed(toLiquidity, toDistributor);
         }
     }
 
@@ -154,10 +201,17 @@ contract DiamondWallPresale is Ownable, ReentrancyGuard, Pausable {
         treasury = IDiamondWallTreasury(_treasury);
         emit TreasuryUpdated(_treasury);
     }
+
     function setLiquidityManager(address _lm) external onlyOwner {
         if (_lm == address(0)) revert InvalidAddress();
         liquidityManager = _lm;
         emit LiquidityManagerUpdated(_lm);
+    }
+
+    function setPostPresaleDistributor(address _distributor) external onlyOwner {
+        if (_distributor == address(0)) revert InvalidAddress();
+        postPresaleDistributor = _distributor;
+        emit PostPresaleDistributorUpdated(_distributor);
     }
 
     // Whitelist
