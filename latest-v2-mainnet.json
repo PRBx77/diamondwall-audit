@@ -1,0 +1,15 @@
+{
+  "network": "bscMainnet",
+  "chainId": 56,
+  "timestamp": "2026-07-31T17:53:29.070Z",
+  "deployer": "0xf05D90C6c740DaAcbb3b3B2d253FEFfbdeB6bC9b",
+  "contracts": {
+    "token": "0xd8Dbf478436A5770A274658ab424c66139142839",
+    "presale": "0xbFF424a5992009C093f3b0D82741D35C2e9FB63D",
+    "airdrop": "0xe18D2605bb2AEf257173AA0CcD60Bec036579F74",
+    "stakingV2": "0x2e94Fa8459a8f00e7e14ED68E9861C052E09Dc0A",
+    "treasuryV5": "0x6905537228B3629E6d17721e86c3c8B3117c445f",
+    "liquidityManagerV2": "0x982D2ec4c5237784201Ca123DEe405764B7AD48e",
+    "venus": "0xA07c5b74C9B40447a954e1466938b865b6BBea36"
+  }
+}
